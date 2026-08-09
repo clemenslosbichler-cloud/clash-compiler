@@ -1528,8 +1528,9 @@ ghcPrimStep tcm isSubj pInfo tys args mach = case primName pInfo of
 
   $(namePat 'GHC.Num.Integer.integerLogBase#)
     | Just (a,b) <- integerLiterals args
-    , Just c <- flogBase a b
-    -> (reduce . Literal . WordLiteral . toInteger) c
+    , a > 1
+    -> reduce $ catchErrorCall
+         (Literal (WordLiteral (toInteger (W# (GHC.Num.Integer.integerLogBase# a b)))))
 
   $(namePat 'GHC.Float.integerToFloat#)
     | [v] <- args
@@ -1543,8 +1544,9 @@ ghcPrimStep tcm isSubj pInfo tys args mach = case primName pInfo of
 
   $(namePat 'GHC.Num.naturalLogBase#)
     | Just (a,b) <- naturalLiterals args
-    , Just c <- flogBase a b
-    -> (reduce . Literal . WordLiteral . toInteger) c
+    , a > 1
+    -> reduce $ catchErrorCall
+         (Literal (WordLiteral (toInteger (W# (GHC.Num.naturalLogBase# (fromInteger a) (fromInteger b))))))
 
 
   $(namePat 'GHC.Num.Integer.integerToInt#)
