@@ -23,7 +23,6 @@ import Clash.Core.Type        (Type)
 import Clash.Core.Var         (Id)
 import Clash.Core.VarEnv      (VarEnv)
 import Clash.Driver.Types     (BindingMap)
-import Clash.Rewrite.StrategyDSL (Step, Strat, Transformation)
 import Clash.Rewrite.Types    (Rewrite, RewriteMonad)
 
 -- | State of the 'NormalizeMonad'
@@ -73,16 +72,6 @@ type NormalizeSession = RewriteMonad NormalizeState
 
 -- | A 'Transform' action in the context of the 'RewriteMonad' and 'NormalizeMonad'
 type NormRewrite = Rewrite NormalizeState
-
--- | A strategy-DSL transformation declaration in the context of the
--- 'NormalizeMonad'
-type NormTransformation = Transformation NormalizeState
-
--- | A strategy-DSL node program in the context of the 'NormalizeMonad'
-type NormStep = Step NormalizeState
-
--- | A strategy-DSL strategy in the context of the 'NormalizeMonad'
-type NormStrat = Strat NormalizeState
 
 -- | Description of a @Term@ in terms of the type "components" the @Term@ has.
 --

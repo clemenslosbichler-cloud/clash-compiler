@@ -298,7 +298,7 @@ Library
 
                       Clash.Rewrite.Combinators
                       Clash.Rewrite.StrategyDSL
-                      Clash.Rewrite.StrategyDSL.Compile
+                      Clash.Rewrite.StrategyDSL.TH
                       Clash.Rewrite.Types
                       Clash.Rewrite.Util
                       Clash.Rewrite.WorkFree

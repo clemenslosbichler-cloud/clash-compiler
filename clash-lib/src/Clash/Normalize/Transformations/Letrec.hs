@@ -76,11 +76,12 @@ import Clash.Netlist.BlackBox.Util (getUsedArguments)
 import Clash.Netlist.Util (splitNormalized)
 import Clash.Normalize.Primitives (removedArg)
 import Clash.Normalize.Transformations.Reduce (reduceBinders)
-import Clash.Normalize.Types (NormTransformation, NormRewrite, NormalizeSession)
+import Clash.Normalize.Types (NormRewrite, NormalizeSession)
 import Clash.Primitives.Types (Primitive(..), UsedArguments(..))
 import Clash.Rewrite.StrategyDSL
-  ( anyConstructor, onAppNode, onCase, onLet, onLetNode, onPrimNode
-  , onTickNode, onTyAppNode, toTransformation)
+  ( Transformation, anyConstructor, onAppNode, onCase, onLet, onLetNode
+  , onPrimNode, onTickNode, onTyAppNode, toTransformation
+  )
 import Clash.Rewrite.Types
   (TransformContext(..), bindings, curFun, tcCache, workFreeBinders, primitives)
 import Clash.Rewrite.Util
@@ -94,8 +95,8 @@ not the complete names. So we use mkUnsafeSystemName to recreate the same Name.
 -}
 
 -- | Remove unused let-bindings
-deadCode :: NormTransformation
-deadCode = toTransformation "deadCode" (onLet deadCodeWorker)
+deadCode :: Transformation
+deadCode = toTransformation "deadCode" (onLet 'deadCodeWorker)
 
 -- | The 'Let' handler of 'deadCode'.
 deadCodeWorker
@@ -107,13 +108,13 @@ deadCodeWorker _ e binds body =
     Nothing -> return e
 {-# SCC deadCodeWorker #-}
 
-removeUnusedExpr :: NormTransformation
+removeUnusedExpr :: Transformation
 removeUnusedExpr = toTransformation "removeUnusedExpr"
-  (  onPrimNode removeUnusedExprSpine
-  <> onAppNode removeUnusedExprSpine
-  <> onTyAppNode removeUnusedExprSpine
-  <> onTickNode removeUnusedExprSpine
-  <> onCase removeUnusedExprCase)
+  (  onPrimNode 'removeUnusedExprSpine
+  <> onAppNode 'removeUnusedExprSpine
+  <> onTyAppNode 'removeUnusedExprSpine
+  <> onTickNode 'removeUnusedExprSpine
+  <> onCase 'removeUnusedExprCase)
 
 -- | The 'Case' handler of 'removeUnusedExpr': a single-alternative case whose
 -- pattern binds no used variables is replaced by the alternative.
@@ -236,8 +237,8 @@ removeUnusedExprSpine _ e = return e
 -- flattens those nested let-bindings again.
 --
 -- NB: must only be called in the cleaning up phase.
-flattenLet :: NormTransformation
-flattenLet = toTransformation "flattenLet" (onLetNode flattenLetWorker)
+flattenLet :: Transformation
+flattenLet = toTransformation "flattenLet" (onLetNode 'flattenLetWorker)
 
 -- | The 'Let' handler of 'flattenLet'; recurses on the rebuilt let-expression
 -- after merging nested bindings.
@@ -474,8 +475,8 @@ isClassConstraint _ = False
 -- be really helpful if we tracked circuit size in the regression/test suite.
 -- On the two examples that were tested, Reducer and PipelinesViaFolds, this new
 -- version of CSE removed the same amount of let-binders.
-simpleCSE :: NormTransformation
-simpleCSE = toTransformation "CSE" (onLet simpleCSEWorker)
+simpleCSE :: Transformation
+simpleCSE = toTransformation "CSE" (onLet 'simpleCSEWorker)
 
 -- | The 'Let' handler of 'simpleCSE'.
 simpleCSEWorker
@@ -505,8 +506,8 @@ simpleCSEWorker (TransformContext is0 _) term (bindToList -> bndrsX) body = do
 
 -- | Ensure that top-level lambda's eventually bind a let-expression of which
 -- the body is a variable-reference.
-topLet :: NormTransformation
-topLet = anyConstructor "topLet" topLetWorker
+topLet :: Transformation
+topLet = anyConstructor "topLet" 'topLetWorker
 
 -- | The worker of 'topLet': a plain rewrite, offered at every node.
 topLetWorker :: HasCallStack => NormRewrite

@@ -11,6 +11,7 @@
 
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TemplateHaskellQuotes #-}
 
 module Clash.Normalize.Transformations.ANF
   ( makeANF
@@ -48,9 +49,9 @@ import Clash.Core.Var (Id)
 import Clash.Core.VarEnv (InScopeSet, extendInScopeSet, extendInScopeSetList, mkVarSet)
 import Clash.Netlist.Util (bindsExistentials)
 import Clash.Normalize.Transformations.Specialize (specialize)
-import Clash.Normalize.Types (NormTransformation, NormRewrite, NormalizeSession)
+import Clash.Normalize.Types (NormRewrite, NormalizeSession)
 import Clash.Rewrite.Combinators (bottomupR)
-import Clash.Rewrite.StrategyDSL (onApp, toTransformation)
+import Clash.Rewrite.StrategyDSL (Transformation, onApp, toTransformation)
 import Clash.Rewrite.Types
   (Transform, TransformContext(..), tcCache)
 import Clash.Rewrite.Util
@@ -396,8 +397,8 @@ collectANF _ e = return e
 
 -- | Bring an application of a DataCon or Primitive in ANF, when the argument is
 -- is considered non-representable
-nonRepANF :: NormTransformation
-nonRepANF = toTransformation "nonRepANF" (onApp nonRepANFWorker)
+nonRepANF :: Transformation
+nonRepANF = toTransformation "nonRepANF" (onApp 'nonRepANFWorker)
 
 -- | The 'App' handler of 'nonRepANF'.
 nonRepANFWorker

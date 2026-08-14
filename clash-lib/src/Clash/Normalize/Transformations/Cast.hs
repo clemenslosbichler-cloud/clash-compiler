@@ -1,5 +1,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TemplateHaskellQuotes #-}
 
 module Clash.Normalize.Transformations.Cast
   ( argCastSpec
@@ -30,8 +31,9 @@ import Clash.Core.Var (isGlobalId, varName)
 import Clash.Core.VarEnv (InScopeSet)
 import Clash.Debug (trace)
 import Clash.Normalize.Transformations.Specialize (specialize)
-import Clash.Normalize.Types (NormTransformation, NormalizeSession)
-import Clash.Rewrite.StrategyDSL (onApp, onCast, onLet, toTransformation)
+import Clash.Normalize.Types (NormalizeSession)
+import Clash.Rewrite.StrategyDSL
+  (Transformation, onApp, onCast, onLet, toTransformation)
 import Clash.Rewrite.Types
   (TransformContext(..), bindings, curFun, tcCache, workFreeBinders)
 import Clash.Rewrite.Util (changed, mkDerivedName, mkTmBinderFor)
@@ -55,8 +57,8 @@ import Clash.Util (ClashException(..), curLoc)
 -- The reason d'etre for this transformation is that we hope to end up with
 -- and expression where two casts are "back-to-back" after which we can
 -- eliminate them in 'elimCastCast'.
-argCastSpec :: NormTransformation
-argCastSpec = toTransformation "argCastSpec" (onApp argCastSpecWorker)
+argCastSpec :: Transformation
+argCastSpec = toTransformation "argCastSpec" (onApp 'argCastSpecWorker)
 
 -- | The 'App' handler of 'argCastSpec'.
 argCastSpecWorker
@@ -87,8 +89,8 @@ argCastSpecWorker _ctx node _function _argument = return node
 {-# SCC argCastSpecWorker #-}
 
 -- | Push a cast over a case into it's alternatives.
-caseCast :: NormTransformation
-caseCast = toTransformation "caseCast" (onCast caseCastWorker)
+caseCast :: Transformation
+caseCast = toTransformation "caseCast" (onCast 'caseCastWorker)
 
 -- | The 'Cast' handler of 'caseCast'.
 caseCastWorker
@@ -105,8 +107,8 @@ caseCastWorker _ctx node _body _fromType _toType = return node
 -- @
 --   (cast :: b -> a) $ (cast :: a -> b) x   ==> x
 -- @
-elimCastCast :: NormTransformation
-elimCastCast = toTransformation "elimCastCast" (onCast elimCastCastWorker)
+elimCastCast :: Transformation
+elimCastCast = toTransformation "elimCastCast" (onCast 'elimCastCastWorker)
 
 -- | The 'Cast' handler of 'elimCastCast'.
 elimCastCastWorker
@@ -131,8 +133,8 @@ elimCastCastWorker _ctx node _body _fromType _toType = return node
 {-# SCC elimCastCastWorker #-}
 
 -- | Push a cast over a Let into it's body
-letCast :: NormTransformation
-letCast = toTransformation "letCast" (onCast letCastWorker)
+letCast :: Transformation
+letCast = toTransformation "letCast" (onCast 'letCastWorker)
 
 -- | The 'Cast' handler of 'letCast'.
 letCastWorker
@@ -151,8 +153,8 @@ letCastWorker _ctx node _body _fromType _toType = return node
 -- let x  = cast x'
 --     x' = f a b
 -- @
-splitCastWork :: NormTransformation
-splitCastWork = toTransformation "splitCastWork" (onLet splitCastWorkWorker)
+splitCastWork :: Transformation
+splitCastWork = toTransformation "splitCastWork" (onLet 'splitCastWorkWorker)
 
 -- | The 'Let' handler of 'splitCastWork'.
 splitCastWorkWorker

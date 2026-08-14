@@ -18,6 +18,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE QuasiQuotes #-}
 {-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TemplateHaskellQuotes #-}
 
 module Clash.Normalize.Transformations.Inline
   ( bindConstantVar
@@ -88,7 +89,7 @@ import Clash.Primitives.Types
   (CompiledPrimMap, Primitive(..), TemplateKind(..))
 import Clash.Rewrite.Combinators (allR)
 import Clash.Rewrite.StrategyDSL
-  ( onAppNode, onLet, onTickNode, onTyAppNode, onVarNode
+  ( Transformation, onAppNode, onLet, onTickNode, onTyAppNode, onVarNode
   , toTransformation)
 import Clash.Rewrite.Types
   ( TransformContext(..), bindings, curFun, tcCache, topEntities
@@ -98,7 +99,7 @@ import Clash.Rewrite.Util
   ( changed, inlineBinders, inlineOrLiftBinders, isJoinPointIn
   , isUntranslatable, isUntranslatableType, isVoidWrapper, zoomExtra)
 import Clash.Rewrite.WorkFree (isWorkFreeIsh)
-import Clash.Normalize.Types (NormTransformation, NormRewrite, NormalizeSession)
+import Clash.Normalize.Types (NormRewrite, NormalizeSession)
 import Clash.Normalize.Util
   ( addNewInline, alreadyInlined, isRecursiveBndr, mkInlineTick
   , normalizeTopLvlBndr)
@@ -123,8 +124,9 @@ as they'd need to be.
 
 -- | Inline let-bindings when the RHS is either a local variable reference or
 -- is constant (except clock or reset generators)
-bindConstantVar :: NormTransformation
-bindConstantVar = toTransformation "bindConstantVar" (onLet bindConstantVarWorker)
+bindConstantVar :: Transformation
+bindConstantVar =
+  toTransformation "bindConstantVar" (onLet 'bindConstantVarWorker)
 
 -- | The 'Let' handler of 'bindConstantVar'.
 bindConstantVarWorker
@@ -294,8 +296,8 @@ inlineBndrsCleanup isN origInl = go
 
 -- | Only inline casts that just contain a 'Var', because these are guaranteed work-free.
 -- These are the result of the 'splitCastWork' transformation.
-inlineCast :: NormTransformation
-inlineCast = toTransformation "inlineCast" (onLet inlineCastWorker)
+inlineCast :: Transformation
+inlineCast = toTransformation "inlineCast" (onLet 'inlineCastWorker)
 
 -- | The 'Let' handler of 'inlineCast'.
 inlineCastWorker
@@ -316,8 +318,8 @@ inlineCastWorker = inlineBinders test
 --   * a projection case-expression (1 alternative)
 --   * a data constructor
 --   * I/O actions
-inlineCleanup :: NormTransformation
-inlineCleanup = toTransformation "inlineCleanup" (onLet inlineCleanupWorker)
+inlineCleanup :: Transformation
+inlineCleanup = toTransformation "inlineCleanup" (onLet 'inlineCleanupWorker)
 
 -- | The 'Let' handler of 'inlineCleanup'.
 inlineCleanupWorker
@@ -423,8 +425,9 @@ simply a variable reference. See issue #779 -}
 -- | Takes a binding and collapses its term if it is a noop. Only runs at
 -- synthesis boundaries (NOINLINE/OPAQUE functions) to avoid running too early
 -- on functions that might be inlined later. See #3036.
-collapseRHSNoops :: NormTransformation
-collapseRHSNoops = toTransformation "collapseRHSNoops" (onLet collapseRHSNoopsWorker)
+collapseRHSNoops :: Transformation
+collapseRHSNoops =
+  toTransformation "collapseRHSNoops" (onLet 'collapseRHSNoopsWorker)
 
 -- | The 'Let' handler of 'collapseRHSNoops'.
 collapseRHSNoopsWorker
@@ -595,9 +598,9 @@ inlineNonRepWorker e@(Case scrut altsTy alts)
 inlineNonRepWorker e = pure e
 {-# SCC inlineNonRepWorker #-}
 
-inlineOrLiftNonRep :: NormTransformation
+inlineOrLiftNonRep :: Transformation
 inlineOrLiftNonRep =
-  toTransformation "bindOrLiftNonRep" (onLet inlineOrLiftNonRepWorker)
+  toTransformation "bindOrLiftNonRep" (onLet 'inlineOrLiftNonRepWorker)
 
 -- | The 'Let' handler of 'inlineOrLiftNonRep'.
 inlineOrLiftNonRepWorker
@@ -629,8 +632,8 @@ inlineOrLiftNonRepWorker ctx eLet bind body =
 {-# SCC inlineOrLiftNonRepWorker #-}
 
 -- | Inline anything of type `SimIO`: IO actions cannot be shared
-inlineSimIO :: NormTransformation
-inlineSimIO = toTransformation "bindSimIO" (onLet inlineSimIOWorker)
+inlineSimIO :: Transformation
+inlineSimIO = toTransformation "bindSimIO" (onLet 'inlineSimIOWorker)
 
 -- | The 'Let' handler of 'inlineSimIO'.
 inlineSimIOWorker
@@ -644,11 +647,11 @@ inlineSimIOWorker = inlineBinders test
 {-# SCC inlineSimIOWorker #-}
 
 -- | Inline small functions
-inlineSmall :: NormTransformation
+inlineSmall :: Transformation
 inlineSmall =
   toTransformation "inlineSmall"
-    (onVarNode inlineSmallWorker <> onAppNode inlineSmallWorker
-      <> onTyAppNode inlineSmallWorker <> onTickNode inlineSmallWorker)
+    (onVarNode 'inlineSmallWorker <> onAppNode 'inlineSmallWorker
+      <> onTyAppNode 'inlineSmallWorker <> onTickNode 'inlineSmallWorker)
 
 -- | The application-spine handler of 'inlineSmall'.
 inlineSmallWorker :: HasCallStack => NormRewrite
@@ -678,11 +681,11 @@ inlineSmallWorker _ e = return e
 
 -- | Inline work-free functions, i.e. fully applied functions that evaluate to
 -- a constant
-inlineWorkFree :: NormTransformation
+inlineWorkFree :: Transformation
 inlineWorkFree =
   toTransformation "inlineWorkFree"
-    (onVarNode inlineWorkFreeWorker <> onAppNode inlineWorkFreeWorker
-      <> onTyAppNode inlineWorkFreeWorker <> onTickNode inlineWorkFreeWorker)
+    (onVarNode 'inlineWorkFreeWorker <> onAppNode 'inlineWorkFreeWorker
+      <> onTyAppNode 'inlineWorkFreeWorker <> onTickNode 'inlineWorkFreeWorker)
 
 -- | The application-spine handler of 'inlineWorkFree'.
 inlineWorkFreeWorker :: HasCallStack => NormRewrite

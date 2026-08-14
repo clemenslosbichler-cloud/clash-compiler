@@ -12,6 +12,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TemplateHaskellQuotes #-}
 
 module Clash.Normalize.Transformations.EtaExpand
   ( etaExpandSyn
@@ -30,20 +31,22 @@ import Clash.Core.Type (splitFunTy)
 import Clash.Core.Util (mkInternalVar)
 import Clash.Core.Var (Id)
 import Clash.Core.VarEnv (elemVarSet, extendInScopeSet, extendInScopeSetList)
-import Clash.Normalize.Types (NormTransformation, NormRewrite)
+import Clash.Normalize.Types (NormRewrite)
 import Clash.Rewrite.StrategyDSL
-  (onAppNode, onTickNode, onTyAppNode, onVarNode, toTransformation)
+  ( Transformation, onAppNode, onTickNode, onTyAppNode, onVarNode
+  , toTransformation
+  )
 import Clash.Rewrite.Types (TransformContext(..), tcCache, topEntities)
 import Clash.Rewrite.Util (changed)
 import Clash.Util (curLoc)
 
 -- | Eta-expand functions with a Synthesize annotation, needed to allow such
 -- functions to appear as arguments to higher-order primitives.
-etaExpandSyn :: NormTransformation
+etaExpandSyn :: Transformation
 etaExpandSyn =
   toTransformation "etaExpandSyn"
-    (onVarNode etaExpandSynWorker <> onAppNode etaExpandSynWorker
-      <> onTyAppNode etaExpandSynWorker <> onTickNode etaExpandSynWorker)
+    (onVarNode 'etaExpandSynWorker <> onAppNode 'etaExpandSynWorker
+      <> onTyAppNode 'etaExpandSynWorker <> onTickNode 'etaExpandSynWorker)
 
 -- | The application-spine handler of 'etaExpandSyn'.
 etaExpandSynWorker :: HasCallStack => NormRewrite

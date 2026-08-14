@@ -74,7 +74,7 @@ import           Clash.Normalize.Strategy         (constantPropagation, normaliz
 import           Clash.Normalize.Strategy.Spec    (flattenSpec)
 import           Clash.Normalize.Types
 import           Clash.Normalize.Util
-import           Clash.Rewrite.StrategyDSL.Compile (compile)
+import           Clash.Rewrite.StrategyDSL.TH     (compileStrategy)
 import           Clash.Rewrite.Types
   (RewriteEnv (..), RewriteState (..), bindings, debugOpts, extra,
    tcCache, topEntities, newInlineStrategy)
@@ -408,7 +408,7 @@ flattenCallTree cache (CBranch (nm,(Binding nm' sp inl pr tm r)) used) = do
       else return (CBranch (nm,(Binding nm' sp inl pr newExpr r)) allUsed)
 
   -- The flattening strategy is described in Clash.Normalize.Strategy.Spec.
-  flatten = compile flattenSpec
+  flatten = $(compileStrategy flattenSpec)
 
   goCheap c@(CLeaf   (nm2,(Binding _ _ inl2 _ e _)))
     | isNoInline inl2  = (Nothing     ,[c])

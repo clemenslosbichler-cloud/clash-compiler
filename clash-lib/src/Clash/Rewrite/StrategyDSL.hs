@@ -4,10 +4,9 @@
   Maintainer :  QBayLogic B.V. <devops@qbaylogic.com>
 
   A pure description language for rewrite strategies. A strategy written in
-  this DSL is compiled — once, when the strategy value is built, by
-  "Clash.Rewrite.StrategyDSL.Compile" — into a fused traversal that matches
-  each node's constructor once and runs only the transformations registered
-  for that constructor.
+  this DSL is compiled — at compile time, by "Clash.Rewrite.StrategyDSL.TH" —
+  into a fused traversal that matches each node's constructor once and runs
+  only the transformations registered for that constructor.
 
   The DSL has two layers:
 
@@ -23,7 +22,6 @@
 
 {-# LANGUAGE DisambiguateRecordFields #-}
 {-# LANGUAGE DuplicateRecordFields #-}
-{-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
@@ -33,7 +31,6 @@ module Clash.Rewrite.StrategyDSL
   ( -- * Transformation metadata
     Constructor (..)
   , TransformationWorker (..)
-  , workerConstructor
   , Transformation (..)
   , toTransformation
   , anyConstructor
@@ -80,12 +77,7 @@ module Clash.Rewrite.StrategyDSL
   , ToStep (..)
   ) where
 
-import Clash.Core.DataCon (DataCon)
-import Clash.Core.Literal (Literal)
-import Clash.Core.Term (Alt, Bind, PrimInfo, Term, TickInfo)
-import Clash.Core.Type (Type)
-import Clash.Core.Var (Id, TyVar)
-import Clash.Rewrite.Types (Rewrite, RewriteMonad, TransformContext)
+import Language.Haskell.TH.Syntax (Name)
 
 import qualified Clash.Util.Interpolate as I
 
@@ -100,68 +92,46 @@ data Constructor
 -- multiple constructors. 'Transformation' ties together multiple workers into
 -- a single transformation.
 --
--- The @On*@ workers receive the matched node (to return on the unchanged path
--- with sharing intact) followed by the constructor's fields; the dispatch code
--- built by "Clash.Rewrite.StrategyDSL.Compile" only invokes a worker on a node
--- of its constructor.
-data TransformationWorker extra
-  = OnVar     !(TransformContext -> Term -> Id -> RewriteMonad extra Term)
-  | OnData    !(TransformContext -> Term -> DataCon -> RewriteMonad extra Term)
-  | OnLiteral !(TransformContext -> Term -> Literal -> RewriteMonad extra Term)
-  | OnPrim    !(TransformContext -> Term -> PrimInfo -> RewriteMonad extra Term)
-  | OnLam     !(TransformContext -> Term -> Id -> Term -> RewriteMonad extra Term)
-  | OnTyLam   !(TransformContext -> Term -> TyVar -> Term -> RewriteMonad extra Term)
-  | OnApp     !(TransformContext -> Term -> Term -> Term -> RewriteMonad extra Term)
-  | OnTyApp   !(TransformContext -> Term -> Term -> Type -> RewriteMonad extra Term)
-  | OnLet     !(TransformContext -> Term -> Bind Term -> Term -> RewriteMonad extra Term)
-  | OnCase    !(TransformContext -> Term -> Term -> Type -> [Alt] -> RewriteMonad extra Term)
-  | OnCast    !(TransformContext -> Term -> Term -> Type -> Type -> RewriteMonad extra Term)
-  | OnTick    !(TransformContext -> Term -> TickInfo -> Term -> RewriteMonad extra Term)
-  | Worker !Constructor !(Rewrite extra)
-  -- ^ A worker that fires only at the given constructor, like the
-  -- per-constructor workers above, but receives the whole node instead of its
-  -- deconstructed fields. For transformations that decompose the node
-  -- themselves, e.g. by collecting the entire application spine rather than
-  -- one @App@ layer.
-  | AnyWorker !(Rewrite extra)
-  -- ^ A worker applied to all constructors. Sometimes useful as an escape
-  -- hatch, for a transformation whose firing condition lives in the
-  -- 'TransformContext' rather than the constructor (@topLet@). Mutually
-  -- exclusive with the other workers.
+-- The 'Name' must refer to an exported top-level worker so the generated
+-- dispatch code can reference it from the splice site.
+data TransformationWorker
+  = FieldWorker !Constructor !Name
+  -- ^ @worker :: TransformContext -> Term -> \<fields of the constructor\>
+  -- -> RewriteMonad extra Term@. The worker receives the matched node (to
+  -- return on the unchanged path with sharing intact) followed by the
+  -- constructor's fields.
+  | Worker !Constructor !Name
+  -- ^ @worker :: Rewrite extra@. A worker that fires only at the given
+  -- constructor, like the per-constructor worker above, but receives the
+  -- whole node instead of its deconstructed fields. For transformations that
+  -- decompose the node themselves, e.g. by collecting the entire application
+  -- spine rather than one @App@ layer.
+  | AnyWorker !Name
+  -- ^ @worker :: Rewrite extra@, applied at all constructors. Sometimes
+  -- useful as an escape hatch, for a transformation whose firing condition
+  -- lives in the 'Clash.Rewrite.Types.TransformContext' rather than the
+  -- constructor (@topLet@). Mutually exclusive with the other workers.
+  deriving (Eq, Show)
 
--- | The constructor a worker is registered at; 'Nothing' for 'AnyWorker'.
-workerConstructor :: TransformationWorker extra -> Maybe Constructor
-workerConstructor worker = case worker of
-  OnVar{}     -> Just CVar
-  OnData{}    -> Just CData
-  OnLiteral{} -> Just CLiteral
-  OnPrim{}    -> Just CPrim
-  OnLam{}     -> Just CLam
-  OnTyLam{}   -> Just CTyLam
-  OnApp{}     -> Just CApp
-  OnTyApp{}   -> Just CTyApp
-  OnLet{}     -> Just CLet
-  OnCase{}    -> Just CCase
-  OnCast{}    -> Just CCast
-  OnTick{}    -> Just CTick
-  Worker con _ -> Just con
-  AnyWorker{} -> Nothing
+workerConstructor :: TransformationWorker -> Maybe Constructor
+workerConstructor (FieldWorker con _) = Just con
+workerConstructor (Worker con _) = Just con
+workerConstructor (AnyWorker _) = Nothing
 
 -- | Single, named transformation. Can consist of multiple workers (see
 -- 'TransformationWorker').
-data Transformation extra = Transformation
+data Transformation = Transformation
   { name :: !String
   -- ^ Canonical name, used for debug tracing, transformation counters, and
   -- the rewrite history.
-  , workers :: ![TransformationWorker extra]
-  }
+  , workers :: ![TransformationWorker]
+  } deriving (Eq, Show)
 
 -- | Declare a transformation's workers. The worker list must be non-empty,
 -- may register at most one worker per constructor, and may not mix 'AnyWorker'
 -- with per-constructor workers: a transformation either fires at any
 -- constructor or at specific ones, never both.
-toTransformation
-  :: String -> [TransformationWorker extra] -> Transformation extra
+toTransformation :: String -> [TransformationWorker] -> Transformation
 toTransformation name workers
   | null workers
   = error [I.i|Internal error: toTransformation: #{name} declares no workers|]
@@ -192,50 +162,29 @@ toTransformation name workers
       Nothing -> go seen rest
 
 -- | Declare a transformation that fires at any constructor. See 'AnyWorker'.
-anyConstructor :: String -> Rewrite extra -> Transformation extra
+anyConstructor :: String -> Name -> Transformation
 anyConstructor name worker = Transformation name [AnyWorker worker]
 
 -- | Give a transformation a different name; used for deliberate debug
 -- aliases of a transformation that runs at several strategy positions (the
 -- transformation counters and rewrite history key on the name).
-named :: String -> Transformation extra -> Transformation extra
+named :: String -> Transformation -> Transformation
 named alias transformation = transformation { name = alias }
 
-onVar :: (TransformContext -> Term -> Id -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onVar = pure . OnVar
-
-onData :: (TransformContext -> Term -> DataCon -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onData = pure . OnData
-
-onLiteral :: (TransformContext -> Term -> Literal -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onLiteral = pure . OnLiteral
-
-onPrim :: (TransformContext -> Term -> PrimInfo -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onPrim = pure . OnPrim
-
-onLam :: (TransformContext -> Term -> Id -> Term -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onLam = pure . OnLam
-
-onTyLam :: (TransformContext -> Term -> TyVar -> Term -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onTyLam = pure . OnTyLam
-
-onApp :: (TransformContext -> Term -> Term -> Term -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onApp = pure . OnApp
-
-onTyApp :: (TransformContext -> Term -> Term -> Type -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onTyApp = pure . OnTyApp
-
-onLet :: (TransformContext -> Term -> Bind Term -> Term -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onLet = pure . OnLet
-
-onCase :: (TransformContext -> Term -> Term -> Type -> [Alt] -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onCase = pure . OnCase
-
-onCast :: (TransformContext -> Term -> Term -> Type -> Type -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onCast = pure . OnCast
-
-onTick :: (TransformContext -> Term -> TickInfo -> Term -> RewriteMonad extra Term) -> [TransformationWorker extra]
-onTick = pure . OnTick
+onVar, onData, onLiteral, onPrim, onLam, onTyLam, onApp, onTyApp, onLet,
+  onCase, onCast, onTick :: Name -> [TransformationWorker]
+onVar     = pure . FieldWorker CVar
+onData    = pure . FieldWorker CData
+onLiteral = pure . FieldWorker CLiteral
+onPrim    = pure . FieldWorker CPrim
+onLam     = pure . FieldWorker CLam
+onTyLam   = pure . FieldWorker CTyLam
+onApp     = pure . FieldWorker CApp
+onTyApp   = pure . FieldWorker CTyApp
+onLet     = pure . FieldWorker CLet
+onCase    = pure . FieldWorker CCase
+onCast    = pure . FieldWorker CCast
+onTick    = pure . FieldWorker CTick
 
 -- $nodeWorkers
 -- Only the constructors an application spine can start with, or that spine
@@ -243,7 +192,7 @@ onTick = pure . OnTick
 -- list when a transformation needs another one.
 
 onVarNode, onPrimNode, onAppNode, onTyAppNode, onLetNode,
-  onTickNode :: Rewrite extra -> [TransformationWorker extra]
+  onTickNode :: Name -> [TransformationWorker]
 onVarNode   = pure . Worker CVar
 onPrimNode  = pure . Worker CPrim
 onAppNode   = pure . Worker CApp
@@ -252,8 +201,8 @@ onLetNode   = pure . Worker CLet
 onTickNode  = pure . Worker CTick
 
 -- | What runs at a single node inside a fused traversal.
-data Step extra
-  = Chain [Transformation extra]
+data Step
+  = Chain [Transformation]
   -- ^ One constructor match dispatches the members registered for that
   -- constructor, in list order. Equivalent to the sequential
   -- @apply n1 t1 '>->' apply n2 t2 …@ chain over those members: after a
@@ -261,51 +210,52 @@ data Step extra
   -- term through their full worker tables (the /guarded suffix/); members
   -- registered only for other constructors wait for the traversal's next
   -- dispatch.
-  | SeqS (Step extra) (Step extra)
+  | SeqS Step Step
   -- ^ '>->' at the node: the right side re-dispatches on the left side's
   -- result.
-  | OnChangeS (Step extra) (Step extra)
+  | OnChangeS Step Step
   -- ^ '!->' at the node: the right side runs only when the left side
   -- signaled change.
-  | OnNoChangeS (Step extra) (Step extra)
+  | OnNoChangeS Step Step
   -- ^ '>-!' at the node: the right side runs only when the left side did
   -- not signal change.
-  | EmbedS (Strat extra)
+  | EmbedS Strat
   -- ^ A whole strategy as one node action.
+  deriving (Eq, Show)
 
 -- | A complete rewriting strategy.
-data Strat extra
-  = TopDown (Step extra)
+data Strat
+  = TopDown Step
   -- ^ Fused 'Clash.Rewrite.Combinators.topdownR': repeat the step at each
   -- node until it no longer fires, then descend.
-  | BottomUp (Step extra)
+  | BottomUp Step
   -- ^ Fused 'Clash.Rewrite.Combinators.bottomupR': descend first, run the
   -- step once on the rebuilt node.
-  | TopDownFix (Step extra)
+  | TopDownFix Step
   -- ^ Fused 'Clash.Rewrite.Combinators.topdownFixR'. Mind its soundness
   -- precondition (Note [topdownFixR] in "Clash.Rewrite.Combinators").
-  | TopDownSuc (Step extra)
+  | TopDownSuc Step
   -- ^ Fused 'Clash.Rewrite.Combinators.topdownSucR': stop at the first
   -- success, neither repeating nor descending below it.
-  | InnerMost (Step extra)
+  | InnerMost Step
   -- ^ Fused 'Clash.Rewrite.Combinators.innerMost': bottom-up; when the step
   -- fires, re-traverse the result until the innermost fixpoint is reached.
-  | Pass String (Rewrite extra)
+  | Pass String Name
   -- ^ A whole-term pass: @apply \<name\> \<rewrite\>@, for transformations
   -- that traverse the term themselves (@makeANF@, @etaExpansionTL@, …).
-  | CallStrategy (Rewrite extra)
-  -- ^ An already-compiled strategy embedded as-is, typically the compiled
-  -- binding of another strategy spec.
-  | Seq (Strat extra) (Strat extra)            -- ^ '>->'
-  | DeepSeqS (Strat extra) (Strat extra)       -- ^ '>-!->'
-  | OnChange (Strat extra) (Strat extra)       -- ^ '!->'
-  | OnNoChange (Strat extra) (Strat extra)     -- ^ '>-!'
-  | Repeat (Strat extra)                       -- ^ 'repeatR'
+  | CallStrategy Name
+  -- ^ Reference to another compiled strategy binding.
+  | Seq Strat Strat            -- ^ '>->'
+  | DeepSeqS Strat Strat       -- ^ '>-!->'
+  | OnChange Strat Strat       -- ^ '!->'
+  | OnNoChange Strat Strat     -- ^ '>-!'
+  | Repeat Strat               -- ^ 'repeatR'
+  deriving (Eq, Show)
 
 -- | Things that can be used where a 'Step' is expected; a bare
 -- 'Transformation' lifts to a singleton 'chain'.
 class ToStep s where
-  toStep :: s extra -> Step extra
+  toStep :: s -> Step
 
 instance ToStep Step where
   toStep = id
@@ -315,19 +265,18 @@ instance ToStep Transformation where
 
 -- | An ordered chain of transformations, dispatched per constructor. See
 -- 'Chain'.
-chain :: [Transformation extra] -> Step extra
+chain :: [Transformation] -> Step
 chain = Chain
 
 -- | A singleton 'chain', for use as an operand of the node-level operators.
-one :: Transformation extra -> Step extra
+one :: Transformation -> Step
 one = Chain . pure
 
 -- | Embed a whole strategy as a single node action.
-nested :: Strat extra -> Step extra
+nested :: Strat -> Step
 nested = EmbedS
 
-topdown, bottomup, topdownFix, topdownSuc, innerMost
-  :: ToStep s => s extra -> Strat extra
+topdown, bottomup, topdownFix, topdownSuc, innerMost :: ToStep s => s -> Strat
 topdown    = TopDown . toStep
 bottomup   = BottomUp . toStep
 topdownFix = TopDownFix . toStep
@@ -335,15 +284,15 @@ topdownSuc = TopDownSuc . toStep
 innerMost  = InnerMost . toStep
 
 -- | A whole-term pass, run as @apply \<name\> \<rewrite\>@.
-pass :: String -> Rewrite extra -> Strat extra
+pass :: String -> Name -> Strat
 pass = Pass
 
--- | Embed an already-compiled strategy, by its compiled binding.
-callStrategy :: Rewrite extra -> Strat extra
+-- | Reference another compiled strategy by the name of its binding.
+callStrategy :: Name -> Strat
 callStrategy = CallStrategy
 
 -- | Keep applying a strategy until it no longer fires.
-repeatR :: Strat extra -> Strat extra
+repeatR :: Strat -> Strat
 repeatR = Repeat
 
 infixr 6 >->
@@ -361,12 +310,12 @@ class Strategic a where
   -- | Only apply the second strategy if the first one fails.
   (>-!) :: a -> a -> a
 
-instance Strategic (Strat extra) where
+instance Strategic Strat where
   (>->) = Seq
   (!->) = OnChange
   (>-!) = OnNoChange
 
-instance Strategic (Step extra) where
+instance Strategic Step where
   (>->) = SeqS
   (!->) = OnChangeS
   (>-!) = OnNoChangeS
@@ -375,5 +324,5 @@ infixr 6 >-!->
 
 -- | Apply two strategies in succession, with a @deepseq@ of the term in
 -- between. Strategy layer only.
-(>-!->) :: Strat extra -> Strat extra -> Strat extra
+(>-!->) :: Strat -> Strat -> Strat
 (>-!->) = DeepSeqS

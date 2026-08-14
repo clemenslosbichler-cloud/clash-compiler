@@ -16,6 +16,7 @@
 {-# LANGUAGE NamedFieldPuns #-}
 {-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
+{-# LANGUAGE TemplateHaskellQuotes #-}
 
 module Clash.Normalize.Strategy.Spec
   ( normalizationSpec
@@ -23,9 +24,9 @@ module Clash.Normalize.Strategy.Spec
   , flattenSpec
   ) where
 
+import Language.Haskell.TH.Syntax (Name)
 
 import Clash.Normalize.Transformations
-import Clash.Normalize.Types (NormRewrite, NormStep, NormStrat)
 import Clash.Rewrite.StrategyDSL
 
 -- [Note: bottomup traversal reduceConst]
@@ -40,11 +41,11 @@ import Clash.Rewrite.StrategyDSL
 -- Using a bottomup traversal ensures that constants are reduced to NF, even if
 -- constructors are lazy, thus ensuring more sensible/smaller generated HDL.
 
--- | Normalisation transformation. The argument is the compiled
--- 'Clash.Normalize.Strategy.constantPropagation' strategy.
-normalizationSpec :: NormRewrite -> NormStrat
-normalizationSpec constantPropagation =
-  rmDeadcode >-> multPrim >-> callStrategy constantPropagation >->
+-- | Normalisation transformation. The argument is the name of the compiled
+-- 'Clash.Normalize.Strategy.constantPropagation' binding.
+normalizationSpec :: Name -> Strat
+normalizationSpec constantPropagationName =
+  rmDeadcode >-> multPrim >-> callStrategy constantPropagationName >->
   rmUnusedExpr >-!-> anf >-!-> rmDeadcode >->
   bindConst >-> letTL
   >-> evalConst
@@ -54,9 +55,9 @@ normalizationSpec constantPropagation =
   cleanup >-> bindSimIO >-> recLetRec >-> splitArgs
   where
     multPrim   = topdown setupMultiResultPrim
-    anf        = topdown nonRepANF >-> pass "ANF" makeANF >-> topdown caseCon
+    anf        = topdown nonRepANF >-> pass "ANF" 'makeANF >-> topdown caseCon
     letTL      = topdownSuc topLet
-    recLetRec  = pass "recToLetRec" recToLetRec
+    recLetRec  = pass "recToLetRec" 'recToLetRec
     rmUnusedExpr = bottomup removeUnusedExpr
     rmDeadcode = bottomup (named "deadcode" deadCode)
     bindConst  = topdown bindConstantVar
@@ -77,7 +78,7 @@ normalizationSpec constantPropagation =
     bindSimIO  = topdown inlineSimIO
 
 
-constantPropagationSpec :: NormStrat
+constantPropagationSpec :: Strat
 constantPropagationSpec =
   inlineAndPropagate >->
   caseFlattening >->
@@ -87,7 +88,7 @@ constantPropagationSpec =
   dec >->
   conSpec
   where
-    etaTL              = pass "etaTL" etaExpansionTL !-> topdown appProp
+    etaTL              = pass "etaTL" 'etaExpansionTL !-> topdown appProp
     -- The outer repeatR is still needed: inlineNR is a full traversal whose
     -- results can only be processed by re-running the top-down chain from the
     -- new root.
@@ -99,7 +100,7 @@ constantPropagationSpec =
                                     nested (bottomup constantSpec)) >-!
                                    one constantSpec)
 
-    transPropagateAndInline :: NormStep
+    transPropagateAndInline :: Step
     transPropagateAndInline = chain
       [ appProp
       , bindConstantVar
@@ -141,12 +142,12 @@ constantPropagationSpec =
     --      after 'deadCode' was successful. This work in turn might remove a
     --      a construct 'inlineNonRep' would fire on - saving the compiler work.
     --
-    inlineNR :: NormStrat
+    inlineNR :: Strat
     inlineNR =
           bottomup deadCode
-      >-! pass "inlineNonRep" inlineNonRep
+      >-! pass "inlineNonRep" 'inlineNonRep
 
-    specTransformations :: NormStep
+    specTransformations :: Step
     specTransformations = chain
       [ typeSpec
       , nonRepSpec
@@ -155,7 +156,7 @@ constantPropagationSpec =
       ]
 
 -- | The flattening strategy of 'Clash.Normalize.flattenCallTree'.
-flattenSpec :: NormStrat
+flattenSpec :: Strat
 flattenSpec =
   -- topdownFix reaches a fixpoint for the top-down propagation chain.
   -- Keep flattenLet in the outer fixed-point loop: flattening can expose

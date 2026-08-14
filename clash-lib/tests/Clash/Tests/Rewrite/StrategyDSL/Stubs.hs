@@ -4,7 +4,10 @@
   Maintainer :  QBayLogic B.V. <devops@qbaylogic.com>
 
   Stub transformations, test terms, and strategy fragments for
-  "Clash.Tests.Rewrite.StrategyDSL".
+  "Clash.Tests.Rewrite.StrategyDSL". They live in their own module because
+  Template Haskell splices can only evaluate imported values: the test module
+  splices 'Clash.Rewrite.StrategyDSL.TH.compileStrategy' over the 'Step's and
+  helpers defined here.
 -}
 
 {-# LANGUAGE DisambiguateRecordFields #-}
@@ -13,8 +16,11 @@
 {-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TemplateHaskellQuotes #-}
 
 module Clash.Tests.Rewrite.StrategyDSL.Stubs where
+
+import Language.Haskell.TH (Exp, Q, listE, stringE)
 
 import Clash.Core.Literal (Literal (..))
 import Clash.Core.Name (mkUnsafeSystemName)
@@ -24,7 +30,7 @@ import Clash.Core.Term
 import Clash.Core.Type (ConstTy (..), Type (..))
 import Clash.Core.Var (Id, mkLocalId, mkTyVar)
 import Clash.Rewrite.StrategyDSL
-import Clash.Rewrite.StrategyDSL.Compile (compile, compileReference)
+import Clash.Rewrite.StrategyDSL.TH (compileStrategy, compileStrategyReference)
 import Clash.Rewrite.Types (Rewrite, RewriteMonad, TransformContext (..))
 import Clash.Rewrite.Util (changed)
 import Clash.Unique (Unique)
@@ -63,9 +69,9 @@ collapseApplicationWorker _ctx _node _function argument@(Literal IntLiteral{}) =
   changed argument
 collapseApplicationWorker _ctx node _function _argument = pure node
 
-collapseApplication :: Transformation ()
+collapseApplication :: Transformation
 collapseApplication =
-  toTransformation "collapseApplication" (onApp collapseApplicationWorker)
+  toTransformation "collapseApplication" (onApp 'collapseApplicationWorker)
 
 collapseApplicationRewrite :: Rewrite ()
 collapseApplicationRewrite _ctx (App _function argument@(Literal IntLiteral{})) =
@@ -79,8 +85,9 @@ collapseSpineWorker _ctx (App _function argument@(Literal IntLiteral{})) =
   changed argument
 collapseSpineWorker _ctx term = pure term
 
-collapseSpine :: Transformation ()
-collapseSpine = toTransformation "collapseSpine" (onAppNode collapseSpineWorker)
+collapseSpine :: Transformation
+collapseSpine =
+  toTransformation "collapseSpine" (onAppNode 'collapseSpineWorker)
 
 -- | Increments odd integer literals (even results keep repeated traversals
 -- terminating).
@@ -89,8 +96,8 @@ incrementOddWorker
 incrementOddWorker _ctx _node (IntLiteral i) | odd i = changed (integer (i + 1))
 incrementOddWorker _ctx node _literal = pure node
 
-incrementOdd :: Transformation ()
-incrementOdd = toTransformation "incrementOdd" (onLiteral incrementOddWorker)
+incrementOdd :: Transformation
+incrementOdd = toTransformation "incrementOdd" (onLiteral 'incrementOddWorker)
 
 -- | Like 'incrementOdd', but constructor-agnostic: a plain rewrite offered at
 -- every node, with its own match.
@@ -99,8 +106,8 @@ incrementOddAnyWorker _ctx (Literal (IntLiteral i))
   | odd i = changed (integer (i + 1))
 incrementOddAnyWorker _ctx term = pure term
 
-incrementOddAny :: Transformation ()
-incrementOddAny = anyConstructor "incrementOddAny" incrementOddAnyWorker
+incrementOddAny :: Transformation
+incrementOddAny = anyConstructor "incrementOddAny" 'incrementOddAnyWorker
 
 -- | Multi-constructor: increments an odd integer literal, either as the
 -- argument
@@ -118,9 +125,9 @@ incrementBothLiteralWorker _ctx _node (IntLiteral i)
   | odd i = changed (integer (i + 1))
 incrementBothLiteralWorker _ctx node _literal = pure node
 
-incrementBoth :: Transformation ()
+incrementBoth :: Transformation
 incrementBoth = toTransformation "incrementBoth"
-  (onApp incrementBothAppWorker <> onLiteral incrementBothLiteralWorker)
+  (onApp 'incrementBothAppWorker <> onLiteral 'incrementBothLiteralWorker)
 
 incrementBothRewrite :: Rewrite ()
 incrementBothRewrite _ctx (App function (Literal (IntLiteral i)))
@@ -138,9 +145,9 @@ inlineTrivialLetWorker _ctx node bind body = case (bind, body) of
   (Rec [(i, boundTerm)], Var v) | v == i -> changed boundTerm
   _ -> pure node
 
-inlineTrivialLet :: Transformation ()
+inlineTrivialLet :: Transformation
 inlineTrivialLet =
-  toTransformation "inlineTrivialLet" (onLet inlineTrivialLetWorker)
+  toTransformation "inlineTrivialLet" (onLet 'inlineTrivialLetWorker)
 
 inlineTrivialLetRewrite :: Rewrite ()
 inlineTrivialLetRewrite _ctx node@(Let bind body) = case (bind, body) of
@@ -157,8 +164,8 @@ reifyContextWorker
 reifyContextWorker ctx _node _i =
   changed (Literal (StringLiteral (show (tfContext ctx))))
 
-reifyContext :: Transformation ()
-reifyContext = toTransformation "reifyContext" (onVar reifyContextWorker)
+reifyContext :: Transformation
+reifyContext = toTransformation "reifyContext" (onVar 'reifyContextWorker)
 
 -- | Rewrites references to one specific variable to a primitive, so the
 -- 'Clash.Core.Term.AppArg' context a sibling argument sees is computed from
@@ -169,8 +176,8 @@ functionToPrimWorker _ctx node i
   | i == someId 2 = changed (Prim somePrim)
   | otherwise = pure node
 
-functionToPrim :: Transformation ()
-functionToPrim = toTransformation "functionToPrim" (onVar functionToPrimWorker)
+functionToPrim :: Transformation
+functionToPrim = toTransformation "functionToPrim" (onVar 'functionToPrimWorker)
 
 -- * Test terms
 
@@ -214,47 +221,47 @@ appArgProbeTerm = App (Var (someId 2)) (Var (someId 7))
 
 -- * Strategy fragments compared across all traversals
 
-constructorChangingStep :: Step ()
+constructorChangingStep :: Step
 constructorChangingStep =
   chain [collapseApplication, incrementBoth, inlineTrivialLet]
 
-literalStep :: Step ()
+literalStep :: Step
 literalStep = chain [incrementOdd]
 
-contextProbeStep :: Step ()
+contextProbeStep :: Step
 contextProbeStep = chain [reifyContext]
 
-appArgProbeStep :: Step ()
+appArgProbeStep :: Step
 appArgProbeStep = chain [functionToPrim, reifyContext]
 
-noOpStep :: Step ()
+noOpStep :: Step
 noOpStep = chain [inlineTrivialLet]
 
-anyWorkerStep :: Step ()
+anyWorkerStep :: Step
 anyWorkerStep = chain [collapseApplication, incrementOddAny]
 
-nodeWorkerStep :: Step ()
+nodeWorkerStep :: Step
 nodeWorkerStep = chain [collapseSpine, incrementBoth]
 
 -- | A cross-constructor conditional between chain segments inside one
 -- traversal —
 -- the @flatten@ strategy's structure.
-conditionalStep :: Step ()
+conditionalStep :: Step
 conditionalStep =
   (one collapseApplication !-> one incrementOdd) >-> chain [inlineTrivialLet]
 
 -- | A whole nested traversal embedded as one node action — the @conSpec@
 -- strategy's structure.
-nestedTraversalStep :: Step ()
+nestedTraversalStep :: Step
 nestedTraversalStep =
   (one collapseApplication !-> nested (bottomup incrementOdd))
   >-! one incrementBoth
 
 -- | Every fused traversal of a 'Step' next to its unfused reference:
--- @[(name, fast, reference)]@.
-allTraversals :: Step () -> [(String, Rewrite (), Rewrite ())]
-allTraversals step =
-  [ (name, compile strat, compileReference strat)
+-- @[(name, fast, reference)]@. Spliced by the test module.
+allTraversals :: Step -> Q Exp
+allTraversals step = listE
+  [ [| ($(stringE name), $(compileStrategy strat), $(compileStrategyReference strat)) |]
   | (name, strat) <-
       [ ("topdown", TopDown step)
       , ("bottomup", BottomUp step)

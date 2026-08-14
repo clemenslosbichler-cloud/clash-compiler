@@ -87,8 +87,9 @@ import Clash.Debug (traceIf, traceM)
 import Clash.Driver.Types (Binding(..), TransformationInfo(..), hasTransformationInfo)
 import Clash.Rewrite.Combinators (topdownR)
 import Clash.Rewrite.StrategyDSL
-  (onApp, onAppNode, onLam, onTyApp, onTyAppNode, toTransformation)
-import Clash.Rewrite.StrategyDSL.Compile (asRewrite)
+  ( Transformation, onApp, onAppNode, onLam, onTyApp, onTyAppNode
+  , toTransformation
+  )
 import Clash.Rewrite.Types
   ( TransformContext(..), bindings, censor, curFun, extra, tcCache
   , workFreeBinders, debugOpts, topEntities, specializationLimit)
@@ -97,8 +98,7 @@ import Clash.Rewrite.Util
   , isUntranslatableType, normalizeTermTypes, normalizeId, whnfRW)
 import Clash.Rewrite.WorkFree (isWorkFree)
 import Clash.Normalize.Types
-  ( NormRewrite, NormTransformation, NormalizeSession, specialisationCache
-  , specialisationHistory)
+  ( NormRewrite, NormalizeSession, specialisationCache, specialisationHistory)
 import Clash.Normalize.Util
   (constantSpecInfo, csrFoundConstant, csrNewBindings, csrNewTerm)
 import Clash.Unique (Unique)
@@ -187,14 +187,18 @@ import Clash.Util (ClashException(..))
 -- of the application w.r.t. the free variables in the argument part of the
 -- application. It is okay to over-approximate in this case and deshadow w.r.t
 -- the current InScopeSet.
-appProp :: NormTransformation
+appProp :: Transformation
 appProp = toTransformation "applicationPropagation"
-  (onAppNode appPropWorker <> onTyAppNode appPropWorker)
+  (onAppNode 'appPropWorker <> onTyAppNode 'appPropWorker)
 
 -- | 'appProp' as a plain uninstrumented rewrite, for the traversal inside
--- 'inlineInternalSpecialisationArgument'.
-appPropQuiet :: NormRewrite
-appPropQuiet = asRewrite appProp
+-- 'inlineInternalSpecialisationArgument'. Keep the guards in sync with
+-- 'appProp's workers; this module cannot splice 'asRewriteQ' on its own
+-- spec (Template Haskell stage restriction).
+appPropQuiet :: HasCallStack => NormRewrite
+appPropQuiet ctx e@App {} = appPropWorker ctx e
+appPropQuiet ctx e@TyApp {} = appPropWorker ctx e
+appPropQuiet _ e = return e
 
 -- | The application-spine handler of 'appProp'.
 appPropWorker :: HasCallStack => NormRewrite
@@ -298,8 +302,8 @@ appPropWorker ctx@(TransformContext is _) node = do
 
 -- | Specialize functions on arguments which are constant, except when they
 -- are clock, reset generators.
-constantSpec :: NormTransformation
-constantSpec = toTransformation "constantSpec" (onApp constantSpecWorker)
+constantSpec :: Transformation
+constantSpec = toTransformation "constantSpec" (onApp 'constantSpecWorker)
 
 -- | The 'App' handler of 'constantSpec'.
 constantSpecWorker
@@ -622,8 +626,8 @@ specArgBndrsAndVars specArg =
   in  (specTyBndrs ++ specTmBndrs,specTyVars ++ specTmVars)
 
 -- | Specialize functions on their non-representable argument
-nonRepSpec :: NormTransformation
-nonRepSpec = toTransformation "nonRepSpec" (onApp nonRepSpecWorker)
+nonRepSpec :: Transformation
+nonRepSpec = toTransformation "nonRepSpec" (onApp 'nonRepSpecWorker)
 
 -- | The 'App' handler of 'nonRepSpec'.
 nonRepSpecWorker
@@ -670,8 +674,8 @@ nonRepSpecWorker _ e _ _ = return e
 {-# SCC nonRepSpecWorker #-}
 
 -- | Specialize functions on their type
-typeSpec :: NormTransformation
-typeSpec = toTransformation "typeSpec" (onTyApp typeSpecWorker)
+typeSpec :: Transformation
+typeSpec = toTransformation "typeSpec" (onTyApp 'typeSpecWorker)
 
 -- | The 'TyApp' handler of 'typeSpec'.
 typeSpecWorker
@@ -694,8 +698,8 @@ typeSpecWorker _ e _ _ = return e
 -- the type of a term), we instead substitute all occurances of a lambda-bound
 -- variable with a zero-width type with the only value of that type.
 --
-zeroWidthSpec :: NormTransformation
-zeroWidthSpec = toTransformation "zeroWidthSpec" (onLam zeroWidthSpecWorker)
+zeroWidthSpec :: Transformation
+zeroWidthSpec = toTransformation "zeroWidthSpec" (onLam 'zeroWidthSpecWorker)
 
 -- | The 'Lam' handler of 'zeroWidthSpec'.
 zeroWidthSpecWorker

@@ -49,9 +49,9 @@ import Clash.Core.VarEnv (extendInScopeSet)
 import qualified Clash.Data.UniqMap as UniqMap
 import Clash.Normalize.PrimitiveReductions
 import Clash.Normalize.Primitives (removedArg)
-import Clash.Normalize.Types (NormTransformation, NormalizeSession)
+import Clash.Normalize.Types (NormalizeSession)
 import Clash.Normalize.Util (shouldReduce)
-import Clash.Rewrite.StrategyDSL (onApp, toTransformation)
+import Clash.Rewrite.StrategyDSL (Transformation, onApp, toTransformation)
 import Clash.Rewrite.Types (TransformContext(..), tcCache, normalizeUltra)
 import Clash.Rewrite.Util (changed, isUntranslatableType, setChanged, whnfRW)
 import qualified Clash.Sized.Internal.BitVector
@@ -88,8 +88,8 @@ reduceBinders !subst processed ((i,substTm "reduceBinders" subst -> e):rest)
   = reduceBinders subst ((i,e):processed) rest
 {-# SCC reduceBinders #-}
 
-reduceConst :: NormTransformation
-reduceConst = toTransformation "reduceConst" (onApp reduceConstWorker)
+reduceConst :: Transformation
+reduceConst = toTransformation "reduceConst" (onApp 'reduceConstWorker)
 
 -- | The 'App' handler of 'reduceConst'.
 reduceConstWorker
@@ -151,8 +151,9 @@ reduceConstWorker _ e _ _ = return e
 -- It's easier to just unroll the recursive definitions.
 --
 -- See https://github.com/clash-lang/clash-compiler/issues/1606
-reduceNonRepPrim :: NormTransformation
-reduceNonRepPrim = toTransformation "reduceNonRepPrim" (onApp reduceNonRepPrimWorker)
+reduceNonRepPrim :: Transformation
+reduceNonRepPrim =
+  toTransformation "reduceNonRepPrim" (onApp 'reduceNonRepPrimWorker)
 
 -- | The 'Clash.Core.Term.App' handler of 'reduceNonRepPrim'.
 reduceNonRepPrimWorker

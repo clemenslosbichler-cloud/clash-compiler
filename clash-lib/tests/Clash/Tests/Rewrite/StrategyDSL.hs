@@ -3,11 +3,11 @@
   License    :  BSD2 (see the file LICENSE)
   Maintainer :  QBayLogic B.V. <devops@qbaylogic.com>
 
-  Tests for "Clash.Rewrite.StrategyDSL.Compile": the chain semantics of
-  compiled dispatch (bucket order, the guarded suffix after a mid-chain
-  constructor change) and the equivalence of every compiled strategy with
-  its unfused reference — both compiled from the same spec — and with
-  hand-written 'Clash.Rewrite.Combinators' compositions.
+  Tests for "Clash.Rewrite.StrategyDSL.TH": the chain semantics of compiled
+  dispatch (bucket order, the guarded suffix after a mid-chain constructor
+  change) and the equivalence of every compiled strategy with its unfused
+  reference — both generated from the same spec — and with hand-written
+  'Clash.Rewrite.Combinators' compositions.
 -}
 
 {-# LANGUAGE DisambiguateRecordFields #-}
@@ -16,6 +16,7 @@
 {-# LANGUAGE NoFieldSelectors #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TemplateHaskell #-}
 
 module Clash.Tests.Rewrite.StrategyDSL (tests) where
 
@@ -24,11 +25,8 @@ import Data.Default (def)
 import Clash.Core.Literal (Literal (..))
 import Clash.Core.Term (Bind (..), Term (..))
 import Clash.Core.VarEnv (emptyInScopeSet)
-import Clash.Normalize.Strategy (constantPropagation)
-import Clash.Normalize.Strategy.Spec
-  (constantPropagationSpec, flattenSpec, normalizationSpec)
 import Clash.Rewrite.StrategyDSL
-import Clash.Rewrite.StrategyDSL.Compile
+import Clash.Rewrite.StrategyDSL.TH
 import Clash.Rewrite.Types (Rewrite, RewriteState (..), TransformContext (..), runR)
 import Clash.Rewrite.Util (apply)
 import Clash.Tests.Rewrite.StrategyDSL.Stubs
@@ -66,10 +64,10 @@ assertAgree label candidate reference term = do
 -- * Compiled strategies referenced by other compiled strategies
 
 calleeFast :: Rewrite ()
-calleeFast = compile (TopDown literalStep)
+calleeFast = $(compileStrategy (TopDown literalStep))
 
 calleeReference :: Rewrite ()
-calleeReference = compileReference (TopDown literalStep)
+calleeReference = $(compileStrategyReference (TopDown literalStep))
 
 -- * Tests
 
@@ -78,26 +76,26 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
   [ testGroup "singleton dispatch equals apply"
       [ testCase "Let transformation fires" $
           assertAgree "inlineTrivialLet"
-            (dispatch (one inlineTrivialLet))
+            $(dispatchQ (one inlineTrivialLet))
             (apply "inlineTrivialLet" inlineTrivialLetRewrite)
             (Let (NonRec (someId 0) (integer 5)) (Var (someId 0)))
       , testCase "Let transformation offered a non-Let node" $
           assertAgree "inlineTrivialLet"
-            (dispatch (one inlineTrivialLet))
+            $(dispatchQ (one inlineTrivialLet))
             (apply "inlineTrivialLet" inlineTrivialLetRewrite)
             simpleApplication
       , testCase "App transformation fires" $
           assertAgree "collapseApplication"
-            (dispatch (one collapseApplication))
+            $(dispatchQ (one collapseApplication))
             (apply "collapseApplication" collapseApplicationRewrite)
             simpleApplication
       , testCase "multi-constructor transformation, both constructors" $ do
           assertAgree "incrementBoth on App"
-            (dispatch (one incrementBoth))
+            $(dispatchQ (one incrementBoth))
             (apply "incrementBoth" incrementBothRewrite)
             simpleApplication
           assertAgree "incrementBoth on Literal"
-            (dispatch (one incrementBoth))
+            $(dispatchQ (one incrementBoth))
             (apply "incrementBoth" incrementBothRewrite)
             (integer 3)
       ]
@@ -110,7 +108,7 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
           -- in the App bucket and must still fire — on the literal, through
           -- its own Literal worker.
           (result, count, changedFlag) <- runRewriteOn
-            (dispatch (chain [collapseApplication, incrementBoth]))
+            $(dispatchQ (chain [collapseApplication, incrementBoth]))
             simpleApplication
           assertEqual "result" (show (integer 4)) (show result)
           assertEqual "count" 2 count
@@ -120,7 +118,7 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
           -- collapseApplication changes App to Literal it must NOT run in
           -- this dispatch pass — it was never in the App bucket.
           (result, count, _) <- runRewriteOn
-            (dispatch (chain [collapseApplication, incrementOdd]))
+            $(dispatchQ (chain [collapseApplication, incrementOdd]))
             simpleApplication
           assertEqual "result" (show (integer 3)) (show result)
           assertEqual "count" 1 count
@@ -129,13 +127,13 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
           -- collapseApplication is later in the App bucket and collapses to
           -- @4@. incrementBoth must not see the literal again.
           (result, count, _) <- runRewriteOn
-            (dispatch (chain [incrementBoth, collapseApplication]))
+            $(dispatchQ (chain [incrementBoth, collapseApplication]))
             simpleApplication
           assertEqual "result" (show (integer 4)) (show result)
           assertEqual "count" 2 count
       , testCase "no members for the node's constructor: untouched, no change" $ do
           (result, count, changedFlag) <- runRewriteOn
-            (dispatch (one inlineTrivialLet))
+            $(dispatchQ (one inlineTrivialLet))
             simpleApplication
           assertEqual "result" (show simpleApplication) (show result)
           assertEqual "count" 0 count
@@ -145,7 +143,7 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
           -- constructor-agnostic, so it is in the App bucket too and fires on the
           -- literal through its own match.
           (result, count, _) <- runRewriteOn
-            (dispatch (chain [collapseApplication, incrementOddAny]))
+            $(dispatchQ (chain [collapseApplication, incrementOddAny]))
             simpleApplication
           assertEqual "result" (show (integer 4)) (show result)
           assertEqual "count" 2 count
@@ -155,39 +153,39 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
       let
         scenarios =
           [ ( "constructor-changing chain on nested term"
-            , allTraversals constructorChangingStep
+            , $(allTraversals constructorChangingStep)
             , nestedTerm
             )
           , ( "literal chain on nested term"
-            , allTraversals literalStep
+            , $(allTraversals literalStep)
             , nestedTerm
             )
           , ( "context probe on all constructors"
-            , allTraversals contextProbeStep
+            , $(allTraversals contextProbeStep)
             , allConstructorsTerm
             )
           , ( "AppArg context tracks the rewritten function"
-            , allTraversals appArgProbeStep
+            , $(allTraversals appArgProbeStep)
             , appArgProbeTerm
             )
           , ( "no-op chain on all constructors"
-            , allTraversals noOpStep
+            , $(allTraversals noOpStep)
             , allConstructorsTerm
             )
           , ( "anyConstructor member"
-            , allTraversals anyWorkerStep
+            , $(allTraversals anyWorkerStep)
             , nestedTerm
             )
           , ( "node-worker member"
-            , allTraversals nodeWorkerStep
+            , $(allTraversals nodeWorkerStep)
             , nestedTerm
             )
           , ( "mid-traversal conditional"
-            , allTraversals conditionalStep
+            , $(allTraversals conditionalStep)
             , nestedTerm
             )
           , ( "embedded nested traversal"
-            , allTraversals nestedTraversalStep
+            , $(allTraversals nestedTraversalStep)
             , nestedTerm
             )
           ]
@@ -204,7 +202,7 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
           -- constructor whose members were skipped, so the compiled dispatch also
           -- equals the pre-bucketing sequential chain over ALL members.
           assertAgree "topdown"
-            (compile (TopDown constructorChangingStep))
+            $(compileStrategy (TopDown constructorChangingStep))
             (Comb.topdownR
               (apply "collapseApplication" collapseApplicationRewrite Comb.>->
                apply "incrementBoth" incrementBothRewrite Comb.>->
@@ -212,7 +210,7 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
             nestedTerm
       , testCase "topdown anyConstructor vs plain rewrite" $
           assertAgree "topdown"
-            (compile (TopDown (Chain [incrementOddAny])))
+            $(compileStrategy (TopDown (Chain [incrementOddAny])))
             (Comb.topdownR (apply "incrementOddAny" incrementOddAnyWorker))
             nestedTerm
       ]
@@ -220,49 +218,53 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
   , testGroup "strategy combinators"
       [ testCase "whole-term pass" $
           assertAgree "pass"
-            (compile (Pass "incrementOddAny" incrementOddAnyWorker))
-            (compileReference (Pass "incrementOddAny" incrementOddAnyWorker))
+            $(compileStrategy (Pass "incrementOddAny" 'incrementOddAnyWorker))
+            $(compileStrategyReference (Pass "incrementOddAny" 'incrementOddAnyWorker))
             nestedTerm
       , testCase "repeatR over sequenced traversals" $
           assertAgree "repeat"
-            (compile
-               (repeatR (topdown collapseApplication >-> bottomup incrementOdd)))
-            (compileReference
-               (repeatR (topdown collapseApplication >-> bottomup incrementOdd)))
+            $(compileStrategy
+                (repeatR (topdown collapseApplication >-> bottomup incrementOdd)))
+            $(compileStrategyReference
+                (repeatR (topdown collapseApplication >-> bottomup incrementOdd)))
             nestedTerm
       , testCase "success and failure conditionals between strategies" $ do
           assertAgree "onChange"
-            (compile (topdown collapseApplication !-> bottomup incrementOdd))
-            (compileReference
-               (topdown collapseApplication !-> bottomup incrementOdd))
+            $(compileStrategy (topdown collapseApplication !-> bottomup incrementOdd))
+            $(compileStrategyReference
+                (topdown collapseApplication !-> bottomup incrementOdd))
             nestedTerm
           assertAgree "onNoChange"
-            (compile (topdown inlineTrivialLet >-! bottomup incrementOdd))
-            (compileReference
-               (topdown inlineTrivialLet >-! bottomup incrementOdd))
+            $(compileStrategy (topdown inlineTrivialLet >-! bottomup incrementOdd))
+            $(compileStrategyReference
+                (topdown inlineTrivialLet >-! bottomup incrementOdd))
             nestedTerm
       , testCase "deepseq between strategies" $
           assertAgree "deepseq"
-            (compile (topdown collapseApplication >-!-> bottomup incrementOdd))
-            (compileReference
-               (topdown collapseApplication >-!-> bottomup incrementOdd))
+            $(compileStrategy (topdown collapseApplication >-!-> bottomup incrementOdd))
+            $(compileStrategyReference
+                (topdown collapseApplication >-!-> bottomup incrementOdd))
             nestedTerm
       , testCase "calling another compiled strategy" $
+          -- The spec is constructed inline: a spec *value* in this module
+          -- would hit the TH stage restriction, but quoting this module's
+          -- names ('calleeFast) is fine.
           assertAgree "callStrategy"
-            (compile
-               (callStrategy calleeFast >-> topdown collapseApplication))
-            (compileReference
-               (callStrategy calleeReference >-> topdown collapseApplication))
+            $(compileStrategy
+                (callStrategy 'calleeFast >-> topdown collapseApplication))
+            $(compileStrategyReferenceWith
+                (\name -> if name == 'calleeFast then 'calleeReference else name)
+                (callStrategy 'calleeFast >-> topdown collapseApplication))
             nestedTerm
       ]
 
   , testGroup "descent"
       [ testCase "NonRec lets are rebuilt as Rec, like allR" $ do
           -- See Note [NonRec erasure during descent] in
-          -- Clash.Rewrite.StrategyDSL.Compile.
+          -- Clash.Rewrite.StrategyDSL.TH.
           let term = Let (NonRec (someId 0) (integer 3)) (integer 5)
           (result, _, _) <- runRewriteOn
-            (compile (TopDown literalStep)) term
+            $(compileStrategy (TopDown literalStep)) term
           case result of
             Let (Rec [(_, boundTerm)]) _body ->
               assertEqual "binder rewritten" (show (integer 4)) (show boundTerm)
@@ -273,7 +275,7 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
           -- 'primArg' information, proving the argument context is computed
           -- from the rewritten function.
           (result, _, _) <- runRewriteOn
-            (compile (TopDown appArgProbeStep))
+            $(compileStrategy (TopDown appArgProbeStep))
             appArgProbeTerm
           case result of
             App _function (Literal (StringLiteral recordedContext)) ->
@@ -282,29 +284,17 @@ tests = testGroup "Clash.Tests.Rewrite.StrategyDSL"
             _ -> assertFailure ("expected a probed argument, got: " <> show result)
       ]
 
-    -- Strategy compilation happens at runtime, so an invalid spec no longer
-    -- fails the clash-lib build the way a failing splice did; this group
-    -- restores that coverage at unit-test time.
-  , testGroup "normalization strategy transformations validate"
-      [ testCase "constantPropagationSpec" $
-          validateStrat constantPropagationSpec @?= Right ()
-      , testCase "normalizationSpec" $
-          validateStrat (normalizationSpec constantPropagation) @?= Right ()
-      , testCase "flattenSpec" $
-          validateStrat flattenSpec @?= Right ()
-      ]
-
-  , testGroup "asRewrite"
+  , testGroup "asRewriteQ"
       [ testCase "fires without instrumentation" $ do
           (result, count, changedFlag) <- runRewriteOn
-            (asRewrite inlineTrivialLet)
+            $(asRewriteQ inlineTrivialLet)
             (Let (NonRec (someId 0) (integer 5)) (Var (someId 0)))
           assertEqual "result" (show (integer 5)) (show result)
           assertEqual "count" 0 count
           assertEqual "changed" True changedFlag
       , testCase "non-matching node untouched" $ do
           (result, count, changedFlag) <- runRewriteOn
-            (asRewrite inlineTrivialLet)
+            $(asRewriteQ inlineTrivialLet)
             simpleApplication
           assertEqual "result" (show simpleApplication) (show result)
           assertEqual "count" 0 count

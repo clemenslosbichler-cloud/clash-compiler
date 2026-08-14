@@ -11,6 +11,7 @@
 
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TemplateHaskellQuotes #-}
 
 module Clash.Normalize.Transformations.XOptimize
   ( xOptimize
@@ -37,9 +38,9 @@ import Clash.Core.Var (Id)
 import Clash.Core.VarEnv (InScopeSet)
 import Clash.Netlist.BlackBox.Types (Element(Err))
 import Clash.Netlist.Types (BlackBox(..))
-import Clash.Normalize.Types (NormTransformation, NormalizeSession)
+import Clash.Normalize.Types (NormalizeSession)
 import Clash.Primitives.Types (Primitive(..))
-import Clash.Rewrite.StrategyDSL (onCase, toTransformation)
+import Clash.Rewrite.StrategyDSL (Transformation, onCase, toTransformation)
 import Clash.Rewrite.Types
   (TransformContext(..), aggressiveXOpt, tcCache, primitives)
 import Clash.Rewrite.Util (changed)
@@ -68,8 +69,8 @@ import Clash.Util (MonadUnique, curLoc)
 -- where fieldN is an internal variable referring to the nth argument of a
 -- data constructor.
 --
-xOptimize :: NormTransformation
-xOptimize = toTransformation "xOptimize" (onCase xOptimizeWorker)
+xOptimize :: Transformation
+xOptimize = toTransformation "xOptimize" (onCase 'xOptimizeWorker)
 
 -- | The 'Case' handler of 'xOptimize'.
 xOptimizeWorker
